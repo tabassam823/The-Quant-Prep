@@ -4,6 +4,7 @@ __pycache__/
 .venv/
 .ipynb_checkpoints/
 build/
+dist/
 *.o
 *.out
 

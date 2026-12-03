@@ -29,6 +29,9 @@ const pct = (x) => `${Math.round((x || 0) * 100)}%`;
 const fmtHours = (x) => `${Math.round(x)} h`;
 
 async function api(path, body) {
+  if (typeof window !== "undefined" && window.QP_STATIC_API) {
+    return window.QP_STATIC_API.call(path, body);
+  }
   const opts = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
   const res = await fetch(`/api/${path}`, opts);
   const data = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
@@ -54,7 +57,11 @@ function page(title, sub, ...actions) {
   return h("div", { class: "page-head" }, h("div", {}, h("h1", {}, title), sub ? h("p", {}, sub) : null), actions.length ? h("div", { class: "row" }, actions) : null);
 }
 function showError(err) {
-  $app.replaceChildren(h("div", { class: "error" }, `Could not load: ${err.message}`), h("p", { class: "muted" }, "Is `./qp serve` still running?"));
+  const isStatic = typeof window !== "undefined" && Boolean(window.QP_STATIC_API);
+  $app.replaceChildren(
+    h("div", { class: "error" }, `Could not load: ${err.message}`),
+    isStatic ? null : h("p", { class: "muted" }, "Is `./qp serve` still running?"),
+  );
 }
 
 function masteryControl(topic, onChange, large = false) {
@@ -164,6 +171,7 @@ function mdView(body, notePath, paths) {
     mermaid.initialize({ startOnLoad: false, securityLevel: "strict" });
     mermaid.run({ nodes: div.querySelectorAll(".mermaid") }).catch((err) => console.error("Could not render Mermaid diagram", err));
   }
+  const filePrefix = typeof window !== "undefined" && window.QP_STATIC_API ? "files/" : "/files/";
   div.querySelectorAll("a[href]").forEach((a) => {
     const href = a.getAttribute("href");
     if (/^[a-z]+:/i.test(href)) { a.target = "_blank"; a.rel = "noopener"; return; }
@@ -172,11 +180,11 @@ function mdView(body, notePath, paths) {
     const target = resolvePath(notePath, decodeURIComponent(file));
     const id = paths[target] || paths[`${target.replace(/\/$/, "")}/README.md`];
     if (id) a.href = `#/note/${encodeURIComponent(id)}`;
-    else { a.href = `/files/${target}`; a.target = "_blank"; }
+    else { a.href = `${filePrefix}${target}`; a.target = "_blank"; }
   });
   div.querySelectorAll("img[src]").forEach((img) => {
     const src = img.getAttribute("src");
-    if (!/^[a-z]+:/i.test(src)) img.src = `/files/${resolvePath(notePath, src)}`;
+    if (!/^[a-z]+:/i.test(src)) img.src = `${filePrefix}${resolvePath(notePath, src)}`;
   });
   return div;
 }
@@ -623,7 +631,35 @@ async function route() {
 
 window.addEventListener("hashchange", route);
 window.addEventListener("DOMContentLoaded", () => {
-  document.getElementById("side-foot").textContent = "Local only. Progress stays on this machine.";
+  const foot = document.getElementById("side-foot");
+  if (typeof window !== "undefined" && window.QP_STATIC_API) {
+    const fileInput = h("input", {
+      type: "file",
+      accept: ".json,application/json",
+      hidden: true,
+      onchange: async (e) => {
+        const file = e.target.files?.[0];
+        e.target.value = "";
+        if (!file) return;
+        try {
+          window.QP_STATIC_API.importState(await file.text());
+          toast("Imported progress");
+          route();
+        } catch (err) {
+          toast(`Import failed: ${err.message}`);
+        }
+      },
+    });
+    foot.replaceChildren(
+      h("div", {}, "Saved in browser (localStorage)."),
+      h("div", { class: "row", style: { marginTop: "6px", gap: "6px" } },
+        h("button", { class: "btn", type: "button", style: { padding: "4px 8px", fontSize: "11px" }, onclick: () => window.QP_STATIC_API.exportState() }, "Export"),
+        h("button", { class: "btn", type: "button", style: { padding: "4px 8px", fontSize: "11px" }, onclick: () => fileInput.click() }, "Import"),
+        fileInput),
+    );
+  } else {
+    foot.textContent = "Local only. Progress stays on this machine.";
+  }
   api("catalog")
     .then((cat) => { TRACKS = cat.tracks; TRACK_ABBR = cat.track_abbr; })
     .catch(showError)
